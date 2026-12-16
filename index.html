@@ -87,12 +87,46 @@ const LAYERS=[
 {id:'power',n:'Power lines',c:'#ea580c',s:['way["power"~"^(line|minor_line)$"]']}
 ];
 let FIL=[],COUNTS=[],AREA=null,PV=null,AREANAME='area',busy=false;
-const map=L.map('map',{preferCanvas:true}).setView([11.28,76.23],11);
-// OSM public tiles → 403 (policy). Carto raster now needs API key. Esri is free & works.
-L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}',{
-  maxZoom:19,
-  attribution:'Tiles &copy; Esri — Source: Esri, DeLorme, NAVTEQ, USGS, Intermap &amp; others'
-}).addTo(map);
+const map=L.map('map',{preferCanvas:true, maxZoom:22}).setView([11.28,76.23],11);
+
+// Multiple free basemaps (OSM official often 403). User can switch via layers control.
+const baseLayers = {
+  'Esri Street': L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}',{
+    maxZoom:22, maxNativeZoom:19,
+    attribution:'Tiles &copy; Esri — Source: Esri, DeLorme, NAVTEQ, USGS, Intermap &amp; others'
+  }),
+  'Esri Satellite': L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',{
+    maxZoom:22, maxNativeZoom:19,
+    attribution:'Tiles &copy; Esri — Source: Esri, Maxar, Earthstar Geographics &amp; others'
+  }),
+  'Esri Topo': L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}',{
+    maxZoom:22, maxNativeZoom:19,
+    attribution:'Tiles &copy; Esri — Source: Esri, USGS, NOAA &amp; others'
+  }),
+  'OpenTopoMap': L.tileLayer('https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png',{
+    maxZoom:22, maxNativeZoom:17, subdomains:'abc',
+    attribution:'&copy; <a href="https://opentopomap.org">OpenTopoMap</a> (<a href="https://creativecommons.org/licenses/by-sa/3.0/">CC-BY-SA</a>)'
+  }),
+  'OSM HOT': L.tileLayer('https://{s}.tile.openstreetmap.fr/hot/{z}/{x}/{y}.png',{
+    maxZoom:22, maxNativeZoom:20, subdomains:'abc',
+    attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> HOT'
+  }),
+  'OSM France': L.tileLayer('https://{s}.tile.openstreetmap.fr/osmfr/{z}/{x}/{y}.png',{
+    maxZoom:22, maxNativeZoom:20, subdomains:'abc',
+    attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> France'
+  }),
+  'CyclOSM': L.tileLayer('https://{s}.tile-cyclosm.openstreetmap.fr/cyclosm/{z}/{x}/{y}.png',{
+    maxZoom:22, maxNativeZoom:20, subdomains:'abc',
+    attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> CyclOSM'
+  }),
+  'OSM Standard': L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{
+    maxZoom:22, maxNativeZoom:19, subdomains:'abc',
+    attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+  })
+};
+baseLayers['Esri Street'].addTo(map);
+L.control.layers(baseLayers, null, {position:'topright', collapsed:true}).addTo(map);
+
 // Fix blank map on some browsers / after layout changes
 setTimeout(()=>map.invalidateSize(),100);
 window.addEventListener('resize',()=>map.invalidateSize());
