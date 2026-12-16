@@ -1,1 +1,1 @@
-https://villageoffice.github.io/WhatsApp-shortcut-/
+ https://villageoffice.github.io/OSM-Layer-Downloader/
