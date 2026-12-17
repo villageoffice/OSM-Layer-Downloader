@@ -152,7 +152,7 @@ function collect(){
   const p=f.properties;if(d.t&&!d.t(p))continue;
   const g=f.geometry;if(!g||!g.coordinates||!inB(g))continue;
   const k=key(d,p,g);if(S[d.id].has(k))continue;
-  S[d.id].set(k,{type:'Feature',properties:{...p,layer_name:d.n},geometry:g});added++;
+  S[d.id].set(k,{type:'Feature',properties:{...p,name:p.name||'',name_ml:p['name:ml']||'',kind:p.class||'',layer_name:d.n},geometry:g});added++;
  }
  if(added){D.forEach(d=>{const n=S[d.id].size;$('n_'+d.id).textContent=n.toLocaleString();$('r_'+d.id).classList.toggle('z',!n);$('c_'+d.id).disabled=!n});showSel()}
  return added;
@@ -211,15 +211,43 @@ function kml(items,nm){
  items.map(({l,feats})=>'<Style id="s_'+l.id+'"><LineStyle><color>'+kc(l.c,'ff')+'</color><width>2</width></LineStyle><PolyStyle><color>'+kc(l.c,'55')+'</color></PolyStyle><IconStyle><color>'+kc(l.c,'ff')+'</color></IconStyle></Style><Folder><name>'+X(l.n)+'</name>'+
  feats.map(f=>{const p=f.properties;return'<Placemark><name>'+X(p.name||p.class||l.n)+'</name><styleUrl>#s_'+l.id+'</styleUrl><ExtendedData>'+Object.entries(p).filter(([k,v])=>v!=null).map(([k,v])=>'<Data name="'+X(k)+'"><value>'+X(v)+'</value></Data>').join('')+'</ExtendedData>'+kg(f.geometry)+'</Placemark>'}).join('')+'</Folder>').join('')+'</Document></kml>';
 }
-const OS={roads:'#f2b266',paths:'#f08a7a',railway:'#808080',roadnames:'#f2b266',rivers:'#aad3df',water:'#aad3df',waternames:'#aad3df',places:'#555555',admin:'#8d618b',buildings:'#d9d0c9',landuse:'#e0dfdf',landcover:'#cdebb0',parks:'#c8facc',poi:'#734a08'};
+const OS={roads:'#f2b266',paths:'#f08a7a',railway:'#808080',roadnames:'#cccccc',rivers:'#aad3df',water:'#aad3df',waternames:'#4d80b3',places:'#555555',admin:'#8d618b',buildings:'#d9d0c9',landuse:'#e0dfdf',landcover:'#cdebb0',parks:'#c8facc',poi:'#734a08'};
+const NAT={roads:'line',paths:'line',railway:'line',roadnames:'line',rivers:'line',admin:'line',water:'poly',buildings:'poly',landuse:'poly',landcover:'poly',parks:'poly',waternames:'pt',places:'pt',poi:'pt'};
+const LB={places:['#333333',10],roadnames:['#444444',8],waternames:['#4d80b3',8],rivers:['#4d80b3',8]};
+// OSM Carto road colours: [fill, casing, width mm]
+const RD={motorway:['#e892a2','#dc2a67',1.6],trunk:['#f9b29c','#c84e2f',1.4],primary:['#fcd6a4','#a06b00',1.3],secondary:['#f7fabf','#707d05',1.2],tertiary:['#ffffff','#8f8f8f',1.0],minor:['#ffffff','#bbbbbb',0.8],service:['#ffffff','#bbbbbb',0.5]};
+const LU={residential:'#e0dfdf',commercial:'#f2dad9',industrial:'#ebdbe8',retail:'#ffd6d1',cemetery:'#aacbaf',school:'#f0f0d8',university:'#f0f0d8',college:'#f0f0d8',kindergarten:'#f0f0d8',hospital:'#ffffe5',quarry:'#c5c3c3'};
+const LC={wood:'#add19e',forest:'#add19e',grass:'#cdebb0',farmland:'#eef0d5',scrub:'#c8d7ab',sand:'#f5e9c6',rock:'#eee5dc',wetland:'#add19e'};
 const rgb=(h,k=1)=>[1,3,5].map(i=>Math.round(parseInt(h.slice(i,i+2),16)*k)).join(',')+',255';
+const O=(k,v)=>'<Option type="QString" name="'+k+'" value="'+v+'"/>';
+const SL=(c,p,o)=>'<layer class="'+c+'" enabled="1" locked="0" pass="'+p+'"><Option type="Map">'+o+'</Option></layer>';
+const ln=(c,w,p=0,d)=>SL('SimpleLine',p,O('line_color',rgb(c))+O('line_width',w)+O('line_width_unit','MM')+O('capstyle','round')+O('joinstyle','round')+(d?O('use_custom_dash','1')+O('customdash',d)+O('customdash_unit','MM'):''));
+const fl=(c,o)=>SL('SimpleFill',0,O('color',rgb(c))+O('style','solid')+O('outline_color',rgb(o||c))+O('outline_width','0.1')+O('outline_width_unit','MM')+O('outline_style','solid'));
+const mk=(c,s)=>SL('SimpleMarker',0,O('color',rgb(c))+O('size',s)+O('size_unit','MM')+O('outline_color','255,255,255,255')+O('outline_width','0.2')+O('outline_width_unit','MM'));
+const kin=a=>'"kind" IN ('+a.map(v=>"'"+v+"'").join(',')+')';
+function rend(it,t){
+ const st=t==='pt'?'marker':t==='poly'?'fill':'line';
+ return'<renderer-v2 type="RuleRenderer" forceraster="0" symbollevels="1" enableorderby="0" referencescale="-1"><rules key="{00000000-0000-0000-0000-ffffffffffff}">'+
+ it.map((x,i)=>'<rule filter="'+X(x[1])+'" key="{00000000-0000-0000-0000-'+String(i).padStart(12,'0')+'}" symbol="'+i+'" label="'+X(x[0])+'"/>').join('')+'</rules><symbols>'+
+ it.map((x,i)=>'<symbol type="'+st+'" name="'+i+'" alpha="1" clip_to_extent="1" force_rhr="0">'+x[2]+'</symbol>').join('')+'</symbols></renderer-v2>';
+}
+// id = layer id, t = 'pt' | 'line' | 'poly' (geometry type of the exported file)
 function qml(id,t){
- const h=OS[id]||'#888888',O=(k,v)=>'<Option type="QString" name="'+k+'" value="'+v+'"/>';
- const cls=t==='pt'?'SimpleMarker':t==='poly'?'SimpleFill':'SimpleLine',st=t==='pt'?'marker':t==='poly'?'fill':'line';
- const o=t==='pt'?O('color',rgb(h))+O('size','2.2')+O('outline_color','255,255,255,255')+O('outline_width','0.2')+O('outline_width_unit','MM')+O('size_unit','MM')
-  :t==='poly'?O('color',rgb(h))+O('style','solid')+O('outline_color',rgb(h,.8))+O('outline_width','0.2')+O('outline_width_unit','MM')+O('outline_style','solid')
-  :O('line_color',rgb(h))+O('line_width',id==='roads'||id==='roadnames'?'0.7':'0.5')+O('line_width_unit','MM')+O('capstyle','round')+O('joinstyle','round');
- return"<!DOCTYPE qgis PUBLIC 'http://mrcc.com/qgis.dtd' 'SYSTEM'><qgis version=\"3.28.0\" styleCategories=\"Symbology\"><renderer-v2 type=\"singleSymbol\" forceraster=\"0\" symbollevels=\"0\" enableorderby=\"0\" referencescale=\"-1\"><symbols><symbol type=\""+st+"\" name=\"0\" alpha=\"1\" clip_to_extent=\"1\" force_rhr=\"0\"><layer class=\""+cls+"\" enabled=\"1\" locked=\"0\" pass=\"0\"><Option type=\"Map\">"+o+"</Option></layer></symbol></symbols><rotation/><sizescale/></renderer-v2></qgis>";
+ const nat=NAT[id]===t,c=OS[id]||'#888888',E='ELSE';
+ let it=[['all',E,{line:ln(c,0.5),poly:fl(c),pt:mk(c,2.2)}[t]]];
+ if(nat){
+  if(id==='roads')it=Object.entries(RD).map(([k,[f,o,w]],i)=>[k,kin([k]),ln(o,w+0.4,0)+ln(f,w,i+1)]).concat([['other',E,ln('#bbbbbb',0.6)]]);
+  else if(id==='paths')it=[['path',kin(['path']),ln('#fa8072',0.4,0,'2;1.5')],['track',E,ln('#996822',0.5,0,'3;1.5')]];
+  else if(id==='railway')it=[['rail',E,ln('#808080',0.6)+ln('#ffffff',0.35,1,'3;3')]];
+  else if(id==='admin')it=[['boundary',E,ln('#8d618b',0.5,0,'5;2;1;2')]];
+  else if(id==='landuse')it=Object.entries(LU).map(([k,f])=>[k,kin([k]),fl(f)]).concat([['other',E,fl('#e0dfdf')]]);
+  else if(id==='landcover')it=Object.entries(LC).map(([k,f])=>[k,kin([k]),fl(f)]).concat([['other',E,fl('#cdebb0')]]);
+  else if(id==='buildings')it=[['building',E,fl('#d9d0c9','#b8a99b')]];
+  else if(id==='parks')it=[['park',E,fl('#c8facc','#aae0ae')]];
+ }
+ const L=LB[id],EXPR='coalesce(nullif("name_ml",\'\'),"name")';
+ const lab=L&&nat?'<labeling type="simple"><settings calloutType="simple"><text-style fieldName="'+X(EXPR)+'" isExpression="1" fontSize="'+L[1]+'" fontSizeUnit="Point" textColor="'+rgb(L[0])+'" textOpacity="1"><text-buffer bufferDraw="1" bufferSize="0.8" bufferSizeUnits="MM" bufferColor="255,255,255,255" bufferOpacity="1"/></text-style><placement placement="'+(t==='line'?2:0)+'"/></settings></labeling>':'';
+ return"<!DOCTYPE qgis PUBLIC 'http://mrcc.com/qgis.dtd' 'SYSTEM'><qgis version=\"3.28.0\" styleCategories=\"Symbology|Labeling\">"+rend(it,t)+lab+"</qgis>";
 }
 const slim=p=>({layer_name:p.layer_name,name:p.name||'',name_ml:p['name:ml']||'',kind:p.class||'',sub:p.subclass||''});
 async function shpPack(items){
