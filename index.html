@@ -8,13 +8,14 @@
 @media(prefers-color-scheme:dark){:root{--bg:#121a19;--fg:#e4ece9;--mut:#8fa29e;--ln:#28363a;--ac:#3fc9b0;--pn:#1a2524}}
 *{box-sizing:border-box}html,body{height:100%;margin:0;font:14px/1.4 system-ui,sans-serif;background:var(--bg);color:var(--fg)}
 #app{display:flex;height:100%}
-#side{width:370px;max-width:100%;overflow:auto;padding:14px;border-right:1px solid var(--ln)}
+#side{width:380px;max-width:100%;overflow:auto;padding:14px;border-right:1px solid var(--ln)}
 #map{flex:1;min-height:260px;height:100%}
 h1{font-size:18px;margin:0 0 2px}h2{font-size:14px;margin:18px 0 6px}
 .sub{color:var(--mut);font-size:12px}
 button,select{font:inherit;padding:7px 11px;border:1px solid var(--ln);border-radius:6px;background:var(--pn);color:var(--fg);cursor:pointer}
 button.p{background:var(--ac);color:var(--bg);border-color:var(--ac);font-weight:600}
 button:disabled{opacity:.45;cursor:not-allowed}
+button.active{background:var(--ac);color:var(--bg);border-color:var(--ac)}
 :focus-visible{outline:2px solid var(--ac);outline-offset:2px}
 .drop{display:block;border:2px dashed var(--ln);border-radius:8px;padding:14px;text-align:center;color:var(--mut);background:var(--pn);cursor:pointer}
 .drop.on{border-color:var(--ac)}
@@ -26,16 +27,26 @@ button:disabled{opacity:.45;cursor:not-allowed}
 .lay span{flex:1}.lay b{font-weight:500;color:var(--mut);font-size:12px}
 .lay.z{opacity:.4}
 #log{font-size:12px;color:var(--mut);margin-top:10px;min-height:16px;white-space:pre-wrap}
+a.osm{color:var(--ac);text-decoration:none;font-weight:500}
+a.osm:hover{text-decoration:underline}
+.hint{font-size:11px;color:var(--mut);margin-top:4px}
 @media(max-width:760px){#app{flex-direction:column-reverse}#side{width:100%;height:58%;border-right:0;border-top:1px solid var(--ln)}#map{flex:none;height:42%}}
 </style></head>
 <body><div id="app"><div id="side">
 <h1>OSM Screen Layer Downloader</h1>
-<div class="sub">Works on the map you see. Layers are read from the map's own data in your browser, with no Overpass server.</div>
+<div class="sub">Works on the map you see. Layers are read from the map's own data in your browser, with no Overpass server.
+<a class="osm" id="osmlink" href="https://www.openstreetmap.org/" target="_blank" rel="noopener">Open in OpenStreetMap ↗</a></div>
 
 <h2>1. Area (optional)</h2>
 <label class="drop" id="drop">Drop a KML, KMZ, GeoJSON or zipped Shapefile boundary here, or tap to choose
 <input id="file" type="file" accept=".kml,.kmz,.json,.geojson,.zip" hidden></label>
-<div class="row"><button id="clear">Remove boundary</button></div>
+<div class="row">
+  <button id="draw">Draw boundary</button>
+  <button id="finish" hidden>Finish polygon</button>
+  <button id="canceldraw" hidden>Cancel draw</button>
+  <button id="clear">Remove boundary</button>
+</div>
+<div class="hint" id="drawhint" hidden>Click on the map to add points. Double-click or press “Finish polygon” when done.</div>
 
 <h2>2. Collect layers</h2>
 <div class="sub">Zoom to level 13 or more. Whatever is on screen is collected automatically, and the list below fills up as you pan.</div>
@@ -43,6 +54,7 @@ button:disabled{opacity:.45;cursor:not-allowed}
 <div class="row"><button id="now">Collect this view</button><button class="p" id="scan" disabled>Scan whole boundary</button><button id="stop" hidden>Stop</button><button id="reset">Reset</button></div>
 
 <h2>3. Layers found</h2>
+<div class="sub">Tick any combination of layers to download. You can select multiple.</div>
 <div id="layers"></div>
 <div class="row"><button id="all">Select all</button><button id="none">Select none</button></div>
 
@@ -53,7 +65,7 @@ button:disabled{opacity:.45;cursor:not-allowed}
 <label><input type="checkbox" id="qml" checked> OSM-style QGIS files (.qml)</label></div>
 <div class="row"><button class="p" id="dl">Download selected</button></div>
 <div id="log" role="status"></div>
-<div class="sub" style="margin-top:14px">Map data &copy; OpenStreetMap contributors (ODbL), tiles by OpenFreeMap / OpenMapTiles. Lines and polygons are cut at tile edges and attributes follow the OpenMapTiles schema. A boundary keeps every feature that has at least one vertex inside it.</div>
+<div class="sub" style="margin-top:14px">Map data © <a class="osm" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors (ODbL), tiles by OpenFreeMap / OpenMapTiles. Lines and polygons are cut at tile edges and attributes follow the OpenMapTiles schema. A boundary keeps every feature that has at least one vertex inside it.</div>
 </div><div id="map"></div></div>
 
 <script src="https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
@@ -87,6 +99,7 @@ const D=[
 const SLS=[...new Set(D.map(d=>d.sl))];
 const S={};D.forEach(d=>S[d.id]=new Map());
 let SRC=null,POLY=[],AREANAME='osm',busy=false,cancel=false,ready=false;
+let drawing=false, drawPts=[];
 
 const map=new maplibregl.Map({container:'map',style:'https://tiles.openfreemap.org/styles/liberty',center:[76.23,11.28],zoom:13.5});
 map.addControl(new maplibregl.NavigationControl());
@@ -94,13 +107,26 @@ map.on('load',()=>{
  SRC=Object.entries(map.getStyle().sources).find(([k,v])=>v.type==='vector')[0];
  map.addSource('area',{type:'geojson',data:EMPTY});
  map.addLayer({id:'area-line',type:'line',source:'area',paint:{'line-color':'#f59e0b','line-width':3,'line-dasharray':[2,1]}});
+ map.addLayer({id:'area-fill',type:'fill',source:'area',paint:{'fill-color':'#f59e0b','fill-opacity':0.12}});
  map.addSource('sel',{type:'geojson',data:EMPTY});
  map.addLayer({id:'sel-fill',type:'fill',source:'sel',filter:['==',['geometry-type'],'Polygon'],paint:{'fill-color':['get','_c'],'fill-opacity':.45}});
  map.addLayer({id:'sel-line',type:'line',source:'sel',filter:['!=',['geometry-type'],'Point'],paint:{'line-color':['get','_c'],'line-width':2.5}});
  map.addLayer({id:'sel-pt',type:'circle',source:'sel',filter:['==',['geometry-type'],'Point'],paint:{'circle-color':['get','_c'],'circle-radius':4,'circle-stroke-width':1,'circle-stroke-color':'#fff'}});
- ready=true;log('Map ready. Zoom to your area, or upload a boundary.');
+ // temporary draw source
+ map.addSource('draw',{type:'geojson',data:EMPTY});
+ map.addLayer({id:'draw-line',type:'line',source:'draw',paint:{'line-color':'#0b6e5f','line-width':2.5,'line-dasharray':[1.5,1]}});
+ map.addLayer({id:'draw-pts',type:'circle',source:'draw',filter:['==',['geometry-type'],'Point'],paint:{'circle-color':'#0b6e5f','circle-radius':5,'circle-stroke-width':2,'circle-stroke-color':'#fff'}});
+ ready=true;log('Map ready. Zoom to your area, draw or upload a boundary.');
+ updateOsmLink();
 });
-map.on('idle',()=>{if(ready&&$('auto').checked&&!busy&&map.getZoom()>=13)collect()});
+map.on('moveend',updateOsmLink);
+map.on('idle',()=>{if(ready&&$('auto').checked&&!busy&&!drawing&&map.getZoom()>=13)collect()});
+
+function updateOsmLink(){
+  if(!ready)return;
+  const c=map.getCenter(),z=Math.round(map.getZoom());
+  $('osmlink').href=`https://www.openstreetmap.org/#map=${z}/${c.lat.toFixed(5)}/${c.lng.toFixed(5)}`;
+}
 
 /* ---------- boundary ---------- */
 function inside(p,r){let c=false;for(let i=0,j=r.length-1;i<r.length;j=i++)if((r[i][1]>p[1])!==(r[j][1]>p[1])&&p[0]<(r[j][0]-r[i][0])*(p[1]-r[i][1])/(r[j][1]-r[i][1])+r[i][0])c=!c;return c}
@@ -111,6 +137,26 @@ function norm(g){
  return{type:'FeatureCollection',features:[{type:'Feature',properties:{},geometry:g}]};
 }
 const coords=g=>{const o=[];(function w(a){typeof a[0]==='number'?o.push(a):a.forEach(w)})(g.coordinates);return o};
+
+function setBoundaryFromRing(ring){
+  if(ring.length<3){log('Need at least 3 points for a polygon.');return false}
+  // close the ring
+  const r=[...ring];
+  if(!eq(r[0],r[r.length-1]))r.push([...r[0]]);
+  const xs=r.map(c=>c[0]),ys=r.map(c=>c[1]);
+  POLY=[{r,b:[Math.min(...xs),Math.min(...ys),Math.max(...xs),Math.max(...ys)]}];
+  AREANAME='drawn_area';
+  map.getSource('area').setData({
+    type:'FeatureCollection',
+    features:[{type:'Feature',properties:{},geometry:{type:'Polygon',coordinates:[r]}}]
+  });
+  const bb=bbox();
+  map.fitBounds([[bb[0],bb[1]],[bb[2],bb[3]]],{padding:40,maxZoom:15});
+  $('scan').disabled=false;
+  log('Boundary drawn. Use “Scan whole boundary” or pan to collect layers.');
+  return true;
+}
+
 async function loadFile(f){
  try{
   log('Reading '+f.name+'...');
@@ -126,7 +172,7 @@ async function loadFile(f){
     const r=p[0],xs=r.map(c=>c[0]),ys=r.map(c=>c[1]);POLY.push({r,b:[Math.min(...xs),Math.min(...ys),Math.max(...xs),Math.max(...ys)]})})});
   if(!POLY.length){log('This file has no polygon. Please upload an area boundary.');return}
   AREANAME=f.name.replace(/\.[^.]+$/,'');
-  map.getSource('area').setData({type:'FeatureCollection',features:POLY.map(P=>({type:'Feature',properties:{},geometry:{type:'LineString',coordinates:P.r}}))});
+  map.getSource('area').setData({type:'FeatureCollection',features:POLY.map(P=>({type:'Feature',properties:{},geometry:{type:'Polygon',coordinates:[P.r]}}))});
   const bb=bbox();map.fitBounds([[bb[0],bb[1]],[bb[2],bb[3]]],{padding:30,maxZoom:14});
   $('scan').disabled=false;
   log('Boundary loaded. Use "Scan whole boundary" to collect it all, or pan around yourself.');
@@ -139,7 +185,69 @@ const dz=$('drop');
 dz.ondragover=e=>{e.preventDefault();dz.classList.add('on')};
 dz.ondragleave=()=>dz.classList.remove('on');
 dz.ondrop=e=>{e.preventDefault();dz.classList.remove('on');e.dataTransfer.files[0]&&loadFile(e.dataTransfer.files[0])};
-$('clear').onclick=()=>{POLY=[];if(ready)map.getSource('area').setData(EMPTY);$('scan').disabled=true;log('Boundary removed.')};
+$('clear').onclick=()=>{
+  stopDraw();
+  POLY=[];
+  if(ready){map.getSource('area').setData(EMPTY);map.getSource('draw').setData(EMPTY)}
+  $('scan').disabled=true;
+  log('Boundary removed.');
+};
+
+/* ---------- draw boundary ---------- */
+function updateDrawPreview(){
+  if(!drawPts.length){map.getSource('draw').setData(EMPTY);return}
+  const feats=drawPts.map(p=>({type:'Feature',geometry:{type:'Point',coordinates:p},properties:{}}));
+  if(drawPts.length>=2){
+    const line=[...drawPts];
+    if(drawPts.length>=3)line.push(drawPts[0]); // close preview
+    feats.push({type:'Feature',geometry:{type:'LineString',coordinates:line},properties:{}});
+  }
+  map.getSource('draw').setData({type:'FeatureCollection',features:feats});
+}
+function startDraw(){
+  if(drawing)return;
+  drawing=true;drawPts=[];
+  $('draw').classList.add('active');
+  $('finish').hidden=false;
+  $('canceldraw').hidden=false;
+  $('drawhint').hidden=false;
+  map.getCanvas().style.cursor='crosshair';
+  map.getSource('draw').setData(EMPTY);
+  log('Draw mode: click to add points. Double-click or “Finish polygon” when done.');
+}
+function stopDraw(){
+  drawing=false;drawPts=[];
+  $('draw').classList.remove('active');
+  $('finish').hidden=true;
+  $('canceldraw').hidden=true;
+  $('drawhint').hidden=true;
+  if(ready){map.getCanvas().style.cursor='';map.getSource('draw').setData(EMPTY)}
+}
+function finishDraw(){
+  if(drawPts.length<3){log('Add at least 3 points.');return}
+  setBoundaryFromRing(drawPts);
+  stopDraw();
+}
+$('draw').onclick=()=>{if(drawing)stopDraw();else startDraw()};
+$('finish').onclick=finishDraw;
+$('canceldraw').onclick=()=>{stopDraw();log('Drawing cancelled.')};
+
+map.on('click',e=>{
+  if(!drawing)return;
+  drawPts.push([e.lngLat.lng,e.lngLat.lat]);
+  updateDrawPreview();
+  log('Points: '+drawPts.length+' (need ≥3). Double-click or Finish when ready.');
+});
+map.on('dblclick',e=>{
+  if(!drawing)return;
+  e.preventDefault();
+  // remove the extra point that the second click of dblclick may have added
+  if(drawPts.length>1){
+    const last=drawPts[drawPts.length-1],prev=drawPts[drawPts.length-2];
+    if(Math.abs(last[0]-prev[0])<1e-8&&Math.abs(last[1]-prev[1])<1e-8)drawPts.pop();
+  }
+  finishDraw();
+});
 
 /* ---------- collect from the map's loaded tiles ---------- */
 const r6=c=>c[0].toFixed(6)+','+c[1].toFixed(6);
@@ -207,7 +315,7 @@ function kg(g){
 }
 const kc=(h,a)=>a+h.slice(5,7)+h.slice(3,5)+h.slice(1,3);
 function kml(items,nm){
- return'<?xml version="1.0" encoding="UTF-8"?><kml xmlns="http://www.w3.org/2000/kml/2.2"><Document><name>'+X(nm)+'</name>'+
+ return'<?xml version="1.0" encoding="UTF-8"?><kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>'+X(nm)+'</name>'+
  items.map(({l,feats})=>'<Style id="s_'+l.id+'"><LineStyle><color>'+kc(l.c,'ff')+'</color><width>2</width></LineStyle><PolyStyle><color>'+kc(l.c,'55')+'</color></PolyStyle><IconStyle><color>'+kc(l.c,'ff')+'</color></IconStyle></Style><Folder><name>'+X(l.n)+'</name>'+
  feats.map(f=>{const p=f.properties;return'<Placemark><name>'+X(p.name||p.class||l.n)+'</name><styleUrl>#s_'+l.id+'</styleUrl><ExtendedData>'+Object.entries(p).filter(([k,v])=>v!=null).map(([k,v])=>'<Data name="'+X(k)+'"><value>'+X(v)+'</value></Data>').join('')+'</ExtendedData>'+kg(f.geometry)+'</Placemark>'}).join('')+'</Folder>').join('')+'</Document></kml>';
 }
