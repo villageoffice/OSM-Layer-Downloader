@@ -1,0 +1,403 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>OSM Screen Layer Downloader</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/maplibre-gl.css">
+<style>
+:root{--bg:#fbfaf7;--fg:#1c2b2a;--mut:#6b7a78;--ln:#d9dfdc;--ac:#0b6e5f;--pn:#f0f3f1}
+@media(prefers-color-scheme:dark){:root{--bg:#121a19;--fg:#e4ece9;--mut:#8fa29e;--ln:#28363a;--ac:#3fc9b0;--pn:#1a2524}}
+*{box-sizing:border-box}html,body{height:100%;margin:0;font:14px/1.4 system-ui,sans-serif;background:var(--bg);color:var(--fg)}
+#app{display:flex;height:100%}
+#side{width:380px;max-width:100%;overflow:auto;padding:14px;border-right:1px solid var(--ln)}
+#map{flex:1;min-height:260px;height:100%}
+h1{font-size:18px;margin:0 0 2px}h2{font-size:14px;margin:18px 0 6px}
+.sub{color:var(--mut);font-size:12px}
+button,select{font:inherit;padding:7px 11px;border:1px solid var(--ln);border-radius:6px;background:var(--pn);color:var(--fg);cursor:pointer}
+button.p{background:var(--ac);color:var(--bg);border-color:var(--ac);font-weight:600}
+button:disabled{opacity:.45;cursor:not-allowed}
+button.active{background:var(--ac);color:var(--bg);border-color:var(--ac)}
+:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
+.drop{display:block;border:2px dashed var(--ln);border-radius:8px;padding:14px;text-align:center;color:var(--mut);background:var(--pn);cursor:pointer}
+.drop.on{border-color:var(--ac)}
+.row{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;align-items:center}
+[hidden]{display:none!important}
+.lay{display:flex;align-items:center;gap:8px;padding:5px 6px;border-radius:6px;cursor:pointer}
+.lay:hover{background:var(--pn)}
+.lay i{width:12px;height:12px;border-radius:3px;flex:none}
+.lay span{flex:1}.lay b{font-weight:500;color:var(--mut);font-size:12px}
+.lay.z{opacity:.4}
+#log{font-size:12px;color:var(--mut);margin-top:10px;min-height:16px;white-space:pre-wrap}
+a.osm{color:var(--ac);text-decoration:none;font-weight:500}
+a.osm:hover{text-decoration:underline}
+.hint{font-size:11px;color:var(--mut);margin-top:4px}
+@media(max-width:760px){#app{flex-direction:column-reverse}#side{width:100%;height:58%;border-right:0;border-top:1px solid var(--ln)}#map{flex:none;height:42%}}
+</style></head>
+<body><div id="app"><div id="side">
+<h1>OSM Screen Layer Downloader</h1>
+<div class="sub">Works on the map you see. Layers are read from the map's own data in your browser, with no Overpass server.
+<a class="osm" id="osmlink" href="https://www.openstreetmap.org/" target="_blank" rel="noopener">Open in OpenStreetMap ↗</a></div>
+
+<h2>1. Area (optional)</h2>
+<label class="drop" id="drop">Drop a KML, KMZ, GeoJSON or zipped Shapefile boundary here, or tap to choose
+<input id="file" type="file" accept=".kml,.kmz,.json,.geojson,.zip" hidden></label>
+<div class="row">
+  <button id="draw">Draw boundary</button>
+  <button id="finish" hidden>Finish polygon</button>
+  <button id="canceldraw" hidden>Cancel draw</button>
+  <button id="clear">Remove boundary</button>
+</div>
+<div class="hint" id="drawhint" hidden>Click on the map to add points. Double-click or press “Finish polygon” when done.</div>
+
+<h2>2. Collect layers</h2>
+<div class="sub">Zoom to level 13 or more. Whatever is on screen is collected automatically, and the list below fills up as you pan.</div>
+<div class="row"><label><input type="checkbox" id="auto" checked> Auto-collect while I pan</label></div>
+<div class="row"><button id="now">Collect this view</button><button class="p" id="scan" disabled>Scan whole boundary</button><button id="stop" hidden>Stop</button><button id="reset">Reset</button></div>
+
+<h2>3. Layers found</h2>
+<div class="sub">Tick any combination of layers to download. You can select multiple.</div>
+<div id="layers"></div>
+<div class="row"><button id="all">Select all</button><button id="none">Select none</button></div>
+
+<h2>4. Download</h2>
+<div class="row"><select id="fmt" aria-label="Format">
+<option value="geojson">GeoJSON (.json)</option><option value="kml">KML</option><option value="kmz">KMZ</option><option value="shp">Shapefile (.zip)</option></select>
+<label><input type="checkbox" id="sep"> One file per layer</label>
+<label><input type="checkbox" id="qml" checked> OSM-style QGIS files (.qml)</label></div>
+<div class="row"><button class="p" id="dl">Download selected</button></div>
+<div id="log" role="status"></div>
+<div class="sub" style="margin-top:14px">Map data © <a class="osm" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors (ODbL), tiles by OpenFreeMap / OpenMapTiles. Lines and polygons are cut at tile edges and attributes follow the OpenMapTiles schema. A boundary keeps every feature that has at least one vertex inside it.</div>
+</div><div id="map"></div></div>
+
+<script src="https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@tmcw/togeojson@5.8.1/dist/togeojson.umd.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/shpjs@4.0.4/dist/shp.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mapbox/shp-write@0.4.3/shpwrite.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+const log=t=>$('log').textContent=t;
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const eq=(a,b)=>a[0]===b[0]&&a[1]===b[1];
+const EMPTY={type:'FeatureCollection',features:[]};
+// sl = source layer in the OpenMapTiles schema, t = optional filter on feature properties
+const D=[
+{id:'roads',n:'Roads',sl:'transportation',c:'#e11d48',t:p=>/^(motorway|trunk|primary|secondary|tertiary|minor|service|busway|raceway)$/.test(p.class)},
+{id:'paths',n:'Footpaths and tracks',sl:'transportation',c:'#f97316',t:p=>/^(path|track)$/.test(p.class)},
+{id:'railway',n:'Railway tracks',sl:'transportation',c:'#475569',t:p=>/^(rail|transit)$/.test(p.class)},
+{id:'roadnames',n:'Road and rail names',sl:'transportation_name',c:'#be123c'},
+{id:'rivers',n:'Rivers, streams, canals',sl:'waterway',c:'#2563eb'},
+{id:'water',n:'Water bodies',sl:'water',c:'#0ea5e9'},
+{id:'waternames',n:'Water names',sl:'water_name',c:'#0369a1'},
+{id:'places',n:'Place names',sl:'place',c:'#7c3aed'},
+{id:'admin',n:'Administrative boundaries',sl:'boundary',c:'#a21caf'},
+{id:'buildings',n:'Buildings',sl:'building',c:'#b45309'},
+{id:'landuse',n:'Landuse',sl:'landuse',c:'#65a30d'},
+{id:'landcover',n:'Land cover (wood, grass, farmland)',sl:'landcover',c:'#15803d'},
+{id:'parks',n:'Parks and reserves',sl:'park',c:'#16a34a'},
+{id:'poi',n:'Points of interest',sl:'poi',c:'#0891b2'}
+];
+const SLS=[...new Set(D.map(d=>d.sl))];
+const S={};D.forEach(d=>S[d.id]=new Map());
+let SRC=null,POLY=[],AREANAME='osm',busy=false,cancel=false,ready=false;
+let drawing=false, drawPts=[];
+
+const map=new maplibregl.Map({container:'map',style:'https://tiles.openfreemap.org/styles/liberty',center:[76.23,11.28],zoom:13.5});
+map.addControl(new maplibregl.NavigationControl());
+map.on('load',()=>{
+ SRC=Object.entries(map.getStyle().sources).find(([k,v])=>v.type==='vector')[0];
+ map.addSource('area',{type:'geojson',data:EMPTY});
+ map.addLayer({id:'area-line',type:'line',source:'area',paint:{'line-color':'#f59e0b','line-width':3,'line-dasharray':[2,1]}});
+ map.addLayer({id:'area-fill',type:'fill',source:'area',paint:{'fill-color':'#f59e0b','fill-opacity':0.12}});
+ map.addSource('sel',{type:'geojson',data:EMPTY});
+ map.addLayer({id:'sel-fill',type:'fill',source:'sel',filter:['==',['geometry-type'],'Polygon'],paint:{'fill-color':['get','_c'],'fill-opacity':.45}});
+ map.addLayer({id:'sel-line',type:'line',source:'sel',filter:['!=',['geometry-type'],'Point'],paint:{'line-color':['get','_c'],'line-width':2.5}});
+ map.addLayer({id:'sel-pt',type:'circle',source:'sel',filter:['==',['geometry-type'],'Point'],paint:{'circle-color':['get','_c'],'circle-radius':4,'circle-stroke-width':1,'circle-stroke-color':'#fff'}});
+ // temporary draw source
+ map.addSource('draw',{type:'geojson',data:EMPTY});
+ map.addLayer({id:'draw-line',type:'line',source:'draw',paint:{'line-color':'#0b6e5f','line-width':2.5,'line-dasharray':[1.5,1]}});
+ map.addLayer({id:'draw-pts',type:'circle',source:'draw',filter:['==',['geometry-type'],'Point'],paint:{'circle-color':'#0b6e5f','circle-radius':5,'circle-stroke-width':2,'circle-stroke-color':'#fff'}});
+ ready=true;log('Map ready. Zoom to your area, draw or upload a boundary.');
+ updateOsmLink();
+});
+map.on('moveend',updateOsmLink);
+map.on('idle',()=>{if(ready&&$('auto').checked&&!busy&&!drawing&&map.getZoom()>=13)collect()});
+
+function updateOsmLink(){
+  if(!ready)return;
+  const c=map.getCenter(),z=Math.round(map.getZoom());
+  $('osmlink').href=`https://www.openstreetmap.org/#map=${z}/${c.lat.toFixed(5)}/${c.lng.toFixed(5)}`;
+}
+
+/* ---------- boundary ---------- */
+function inside(p,r){let c=false;for(let i=0,j=r.length-1;i<r.length;j=i++)if((r[i][1]>p[1])!==(r[j][1]>p[1])&&p[0]<(r[j][0]-r[i][0])*(p[1]-r[i][1])/(r[j][1]-r[i][1])+r[i][0])c=!c;return c}
+function norm(g){
+ if(Array.isArray(g))return{type:'FeatureCollection',features:g.flatMap(x=>norm(x).features)};
+ if(g.type==='FeatureCollection')return g;
+ if(g.type==='Feature')return{type:'FeatureCollection',features:[g]};
+ return{type:'FeatureCollection',features:[{type:'Feature',properties:{},geometry:g}]};
+}
+const coords=g=>{const o=[];(function w(a){typeof a[0]==='number'?o.push(a):a.forEach(w)})(g.coordinates);return o};
+
+function setBoundaryFromRing(ring){
+  if(ring.length<3){log('Need at least 3 points for a polygon.');return false}
+  // close the ring
+  const r=[...ring];
+  if(!eq(r[0],r[r.length-1]))r.push([...r[0]]);
+  const xs=r.map(c=>c[0]),ys=r.map(c=>c[1]);
+  POLY=[{r,b:[Math.min(...xs),Math.min(...ys),Math.max(...xs),Math.max(...ys)]}];
+  AREANAME='drawn_area';
+  map.getSource('area').setData({
+    type:'FeatureCollection',
+    features:[{type:'Feature',properties:{},geometry:{type:'Polygon',coordinates:[r]}}]
+  });
+  const bb=bbox();
+  map.fitBounds([[bb[0],bb[1]],[bb[2],bb[3]]],{padding:40,maxZoom:15});
+  $('scan').disabled=false;
+  log('Boundary drawn. Use “Scan whole boundary” or pan to collect layers.');
+  return true;
+}
+
+async function loadFile(f){
+ try{
+  log('Reading '+f.name+'...');
+  const ext=f.name.split('.').pop().toLowerCase();let g;
+  const kd=t=>toGeoJSON.kml(new DOMParser().parseFromString(t,'text/xml'));
+  if(ext==='kmz'){const z=await JSZip.loadAsync(f);g=kd(await z.file(Object.keys(z.files).find(n=>/\.kml$/i.test(n))).async('string'))}
+  else if(ext==='kml')g=kd(await f.text());
+  else if(ext==='zip')g=await shp(await f.arrayBuffer());
+  else g=JSON.parse(await f.text());
+  const fc=norm(g);POLY=[];
+  fc.features.forEach(f=>{const g=f.geometry;if(!g)return;
+   (g.type==='Polygon'?[g.coordinates]:g.type==='MultiPolygon'?g.coordinates:[]).forEach(p=>{
+    const r=p[0],xs=r.map(c=>c[0]),ys=r.map(c=>c[1]);POLY.push({r,b:[Math.min(...xs),Math.min(...ys),Math.max(...xs),Math.max(...ys)]})})});
+  if(!POLY.length){log('This file has no polygon. Please upload an area boundary.');return}
+  AREANAME=f.name.replace(/\.[^.]+$/,'');
+  map.getSource('area').setData({type:'FeatureCollection',features:POLY.map(P=>({type:'Feature',properties:{},geometry:{type:'Polygon',coordinates:[P.r]}}))});
+  const bb=bbox();map.fitBounds([[bb[0],bb[1]],[bb[2],bb[3]]],{padding:30,maxZoom:14});
+  $('scan').disabled=false;
+  log('Boundary loaded. Use "Scan whole boundary" to collect it all, or pan around yourself.');
+ }catch(e){log('Could not read this file: '+e.message)}
+}
+const bbox=()=>[Math.min(...POLY.map(P=>P.b[0])),Math.min(...POLY.map(P=>P.b[1])),Math.max(...POLY.map(P=>P.b[2])),Math.max(...POLY.map(P=>P.b[3]))];
+const inB=g=>!POLY.length||coords(g).some(c=>POLY.some(P=>c[0]>=P.b[0]&&c[0]<=P.b[2]&&c[1]>=P.b[1]&&c[1]<=P.b[3]&&inside(c,P.r)));
+$('file').onchange=e=>e.target.files[0]&&loadFile(e.target.files[0]);
+const dz=$('drop');
+dz.ondragover=e=>{e.preventDefault();dz.classList.add('on')};
+dz.ondragleave=()=>dz.classList.remove('on');
+dz.ondrop=e=>{e.preventDefault();dz.classList.remove('on');e.dataTransfer.files[0]&&loadFile(e.dataTransfer.files[0])};
+$('clear').onclick=()=>{
+  stopDraw();
+  POLY=[];
+  if(ready){map.getSource('area').setData(EMPTY);map.getSource('draw').setData(EMPTY)}
+  $('scan').disabled=true;
+  log('Boundary removed.');
+};
+
+/* ---------- draw boundary ---------- */
+function updateDrawPreview(){
+  if(!drawPts.length){map.getSource('draw').setData(EMPTY);return}
+  const feats=drawPts.map(p=>({type:'Feature',geometry:{type:'Point',coordinates:p},properties:{}}));
+  if(drawPts.length>=2){
+    const line=[...drawPts];
+    if(drawPts.length>=3)line.push(drawPts[0]); // close preview
+    feats.push({type:'Feature',geometry:{type:'LineString',coordinates:line},properties:{}});
+  }
+  map.getSource('draw').setData({type:'FeatureCollection',features:feats});
+}
+function startDraw(){
+  if(drawing)return;
+  drawing=true;drawPts=[];
+  $('draw').classList.add('active');
+  $('finish').hidden=false;
+  $('canceldraw').hidden=false;
+  $('drawhint').hidden=false;
+  map.getCanvas().style.cursor='crosshair';
+  map.getSource('draw').setData(EMPTY);
+  log('Draw mode: click to add points. Double-click or “Finish polygon” when done.');
+}
+function stopDraw(){
+  drawing=false;drawPts=[];
+  $('draw').classList.remove('active');
+  $('finish').hidden=true;
+  $('canceldraw').hidden=true;
+  $('drawhint').hidden=true;
+  if(ready){map.getCanvas().style.cursor='';map.getSource('draw').setData(EMPTY)}
+}
+function finishDraw(){
+  if(drawPts.length<3){log('Add at least 3 points.');return}
+  setBoundaryFromRing(drawPts);
+  stopDraw();
+}
+$('draw').onclick=()=>{if(drawing)stopDraw();else startDraw()};
+$('finish').onclick=finishDraw;
+$('canceldraw').onclick=()=>{stopDraw();log('Drawing cancelled.')};
+
+map.on('click',e=>{
+  if(!drawing)return;
+  drawPts.push([e.lngLat.lng,e.lngLat.lat]);
+  updateDrawPreview();
+  log('Points: '+drawPts.length+' (need ≥3). Double-click or Finish when ready.');
+});
+map.on('dblclick',e=>{
+  if(!drawing)return;
+  e.preventDefault();
+  // remove the extra point that the second click of dblclick may have added
+  if(drawPts.length>1){
+    const last=drawPts[drawPts.length-1],prev=drawPts[drawPts.length-2];
+    if(Math.abs(last[0]-prev[0])<1e-8&&Math.abs(last[1]-prev[1])<1e-8)drawPts.pop();
+  }
+  finishDraw();
+});
+
+/* ---------- collect from the map's loaded tiles ---------- */
+const r6=c=>c[0].toFixed(6)+','+c[1].toFixed(6);
+function key(d,p,g){const c=coords(g);return d.id+'|'+(p.name||'')+'|'+(p.class||'')+'|'+g.type+'|'+c.length+'|'+r6(c[0])+'|'+r6(c[c.length>>1])+'|'+r6(c[c.length-1])}
+function collect(){
+ if(!ready)return 0;
+ const by={};SLS.forEach(sl=>by[sl]=map.querySourceFeatures(SRC,{sourceLayer:sl}));
+ let added=0;
+ for(const d of D)for(const f of by[d.sl]){
+  const p=f.properties;if(d.t&&!d.t(p))continue;
+  const g=f.geometry;if(!g||!g.coordinates||!inB(g))continue;
+  const k=key(d,p,g);if(S[d.id].has(k))continue;
+  S[d.id].set(k,{type:'Feature',properties:{...p,name:p.name||'',name_ml:p['name:ml']||'',kind:p.class||'',layer_name:d.n},geometry:g});added++;
+ }
+ if(added){D.forEach(d=>{const n=S[d.id].size;$('n_'+d.id).textContent=n.toLocaleString();$('r_'+d.id).classList.toggle('z',!n);$('c_'+d.id).disabled=!n});showSel()}
+ return added;
+}
+$('layers').innerHTML=D.map(d=>'<label class="lay z" id="r_'+d.id+'"><input type="checkbox" id="c_'+d.id+'" disabled><i style="background:'+d.c+'"></i><span>'+d.n+'</span><b id="n_'+d.id+'">0</b></label>').join('');
+$('layers').onchange=showSel;
+const picked=()=>D.filter(d=>$('c_'+d.id).checked&&S[d.id].size);
+function showSel(){
+ if(!ready)return;
+ map.getSource('sel').setData({type:'FeatureCollection',features:picked().flatMap(d=>[...S[d.id].values()].map(f=>({type:'Feature',geometry:f.geometry,properties:{_c:d.c}})))});
+}
+$('now').onclick=()=>{if(map.getZoom()<13)log('Zoom in to level 13 or more first.');else log('Collected '+collect()+' new features.')};
+$('reset').onclick=()=>{D.forEach(d=>{S[d.id].clear();$('c_'+d.id).checked=false;$('n_'+d.id).textContent='0';$('r_'+d.id).classList.add('z');$('c_'+d.id).disabled=true});showSel();log('Collected data cleared.')};
+$('all').onclick=()=>{D.forEach(d=>{if(S[d.id].size)$('c_'+d.id).checked=true});showSel()};
+$('none').onclick=()=>{D.forEach(d=>$('c_'+d.id).checked=false);showSel()};
+
+/* ---------- scan the whole boundary at zoom 14 ---------- */
+async function settle(){
+ await Promise.race([new Promise(r=>map.once('render',r)),sleep(1000)]);
+ const t=Date.now();do{await sleep(200)}while(!map.areTilesLoaded()&&Date.now()-t<20000);
+ await sleep(150);
+}
+const hit=(x,y,w,h)=>POLY.some(P=>P.r.some(c=>Math.abs(c[0]-x)<=w/2&&Math.abs(c[1]-y)<=h/2)||[[x,y],[x-w/2,y-h/2],[x+w/2,y-h/2],[x-w/2,y+h/2],[x+w/2,y+h/2]].some(c=>inside(c,P.r)));
+async function scanAll(){
+ if(!POLY.length||busy)return;
+ busy=true;cancel=false;$('scan').disabled=true;$('stop').hidden=false;
+ const bb=bbox();
+ map.jumpTo({center:[(bb[0]+bb[2])/2,(bb[1]+bb[3])/2],zoom:14});await settle();
+ const v=map.getBounds(),sw=(v.getEast()-v.getWest())*.85,sh=(v.getNorth()-v.getSouth())*.85,cells=[];
+ for(let y=bb[1]+sh/2;y<bb[3]+sh/2;y+=sh)for(let x=bb[0]+sw/2;x<bb[2]+sw/2;x+=sw)if(hit(x,y,sw,sh))cells.push([x,y]);
+ for(let i=0;i<cells.length&&!cancel;i++){
+  map.jumpTo({center:cells[i],zoom:14});await settle();collect();
+  log('Scanning '+(i+1)+' of '+cells.length+' screens...');
+ }
+ busy=false;$('stop').hidden=true;$('scan').disabled=false;showSel();
+ log((cancel?'Stopped. ':'Scan finished. ')+'Tick the layers you need and download.');
+}
+$('scan').onclick=scanAll;$('stop').onclick=()=>cancel=true;
+
+/* ---------- exporters ---------- */
+const X=s=>String(s).replace(/[<>&"']/g,c=>({'<':'&lt;','>':'&gt;','&':'&amp;','"':'&quot;',"'":'&apos;'}[c]));
+const cs=a=>a.map(p=>p[0]+','+p[1]+',0').join(' ');
+function kg(g){
+ switch(g.type){
+  case'Point':return'<Point><coordinates>'+g.coordinates[0]+','+g.coordinates[1]+',0</coordinates></Point>';
+  case'LineString':return'<LineString><coordinates>'+cs(g.coordinates)+'</coordinates></LineString>';
+  case'Polygon':return'<Polygon>'+g.coordinates.map((r,i)=>{const t=i?'inner':'outer';return'<'+t+'BoundaryIs><LinearRing><coordinates>'+cs(r)+'</coordinates></LinearRing></'+t+'BoundaryIs>'}).join('')+'</Polygon>';
+  case'MultiPoint':return'<MultiGeometry>'+g.coordinates.map(c=>kg({type:'Point',coordinates:c})).join('')+'</MultiGeometry>';
+  case'MultiLineString':return'<MultiGeometry>'+g.coordinates.map(c=>kg({type:'LineString',coordinates:c})).join('')+'</MultiGeometry>';
+  case'MultiPolygon':return'<MultiGeometry>'+g.coordinates.map(c=>kg({type:'Polygon',coordinates:c})).join('')+'</MultiGeometry>';
+ }return'';
+}
+const kc=(h,a)=>a+h.slice(5,7)+h.slice(3,5)+h.slice(1,3);
+function kml(items,nm){
+ return'<?xml version="1.0" encoding="UTF-8"?><kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>'+X(nm)+'</name>'+
+ items.map(({l,feats})=>'<Style id="s_'+l.id+'"><LineStyle><color>'+kc(l.c,'ff')+'</color><width>2</width></LineStyle><PolyStyle><color>'+kc(l.c,'55')+'</color></PolyStyle><IconStyle><color>'+kc(l.c,'ff')+'</color></IconStyle></Style><Folder><name>'+X(l.n)+'</name>'+
+ feats.map(f=>{const p=f.properties;return'<Placemark><name>'+X(p.name||p.class||l.n)+'</name><styleUrl>#s_'+l.id+'</styleUrl><ExtendedData>'+Object.entries(p).filter(([k,v])=>v!=null).map(([k,v])=>'<Data name="'+X(k)+'"><value>'+X(v)+'</value></Data>').join('')+'</ExtendedData>'+kg(f.geometry)+'</Placemark>'}).join('')+'</Folder>').join('')+'</Document></kml>';
+}
+const OS={roads:'#f2b266',paths:'#f08a7a',railway:'#808080',roadnames:'#cccccc',rivers:'#aad3df',water:'#aad3df',waternames:'#4d80b3',places:'#555555',admin:'#8d618b',buildings:'#d9d0c9',landuse:'#e0dfdf',landcover:'#cdebb0',parks:'#c8facc',poi:'#734a08'};
+const NAT={roads:'line',paths:'line',railway:'line',roadnames:'line',rivers:'line',admin:'line',water:'poly',buildings:'poly',landuse:'poly',landcover:'poly',parks:'poly',waternames:'pt',places:'pt',poi:'pt'};
+const LB={places:['#333333',10],roadnames:['#444444',8],waternames:['#4d80b3',8],rivers:['#4d80b3',8]};
+// OSM Carto road colours: [fill, casing, width mm]
+const RD={motorway:['#e892a2','#dc2a67',1.6],trunk:['#f9b29c','#c84e2f',1.4],primary:['#fcd6a4','#a06b00',1.3],secondary:['#f7fabf','#707d05',1.2],tertiary:['#ffffff','#8f8f8f',1.0],minor:['#ffffff','#bbbbbb',0.8],service:['#ffffff','#bbbbbb',0.5]};
+const LU={residential:'#e0dfdf',commercial:'#f2dad9',industrial:'#ebdbe8',retail:'#ffd6d1',cemetery:'#aacbaf',school:'#f0f0d8',university:'#f0f0d8',college:'#f0f0d8',kindergarten:'#f0f0d8',hospital:'#ffffe5',quarry:'#c5c3c3'};
+const LC={wood:'#add19e',forest:'#add19e',grass:'#cdebb0',farmland:'#eef0d5',scrub:'#c8d7ab',sand:'#f5e9c6',rock:'#eee5dc',wetland:'#add19e'};
+const rgb=(h,k=1)=>[1,3,5].map(i=>Math.round(parseInt(h.slice(i,i+2),16)*k)).join(',')+',255';
+const O=(k,v)=>'<Option type="QString" name="'+k+'" value="'+v+'"/>';
+const SL=(c,p,o)=>'<layer class="'+c+'" enabled="1" locked="0" pass="'+p+'"><Option type="Map">'+o+'</Option></layer>';
+const ln=(c,w,p=0,d)=>SL('SimpleLine',p,O('line_color',rgb(c))+O('line_width',w)+O('line_width_unit','MM')+O('capstyle','round')+O('joinstyle','round')+(d?O('use_custom_dash','1')+O('customdash',d)+O('customdash_unit','MM'):''));
+const fl=(c,o)=>SL('SimpleFill',0,O('color',rgb(c))+O('style','solid')+O('outline_color',rgb(o||c))+O('outline_width','0.1')+O('outline_width_unit','MM')+O('outline_style','solid'));
+const mk=(c,s)=>SL('SimpleMarker',0,O('color',rgb(c))+O('size',s)+O('size_unit','MM')+O('outline_color','255,255,255,255')+O('outline_width','0.2')+O('outline_width_unit','MM'));
+const kin=a=>'"kind" IN ('+a.map(v=>"'"+v+"'").join(',')+')';
+function rend(it,t){
+ const st=t==='pt'?'marker':t==='poly'?'fill':'line';
+ return'<renderer-v2 type="RuleRenderer" forceraster="0" symbollevels="1" enableorderby="0" referencescale="-1"><rules key="{00000000-0000-0000-0000-ffffffffffff}">'+
+ it.map((x,i)=>'<rule filter="'+X(x[1])+'" key="{00000000-0000-0000-0000-'+String(i).padStart(12,'0')+'}" symbol="'+i+'" label="'+X(x[0])+'"/>').join('')+'</rules><symbols>'+
+ it.map((x,i)=>'<symbol type="'+st+'" name="'+i+'" alpha="1" clip_to_extent="1" force_rhr="0">'+x[2]+'</symbol>').join('')+'</symbols></renderer-v2>';
+}
+// id = layer id, t = 'pt' | 'line' | 'poly' (geometry type of the exported file)
+function qml(id,t){
+ const nat=NAT[id]===t,c=OS[id]||'#888888',E='ELSE';
+ let it=[['all',E,{line:ln(c,0.5),poly:fl(c),pt:mk(c,2.2)}[t]]];
+ if(nat){
+  if(id==='roads')it=Object.entries(RD).map(([k,[f,o,w]],i)=>[k,kin([k]),ln(o,w+0.4,0)+ln(f,w,i+1)]).concat([['other',E,ln('#bbbbbb',0.6)]]);
+  else if(id==='paths')it=[['path',kin(['path']),ln('#fa8072',0.4,0,'2;1.5')],['track',E,ln('#996822',0.5,0,'3;1.5')]];
+  else if(id==='railway')it=[['rail',E,ln('#808080',0.6)+ln('#ffffff',0.35,1,'3;3')]];
+  else if(id==='admin')it=[['boundary',E,ln('#8d618b',0.5,0,'5;2;1;2')]];
+  else if(id==='landuse')it=Object.entries(LU).map(([k,f])=>[k,kin([k]),fl(f)]).concat([['other',E,fl('#e0dfdf')]]);
+  else if(id==='landcover')it=Object.entries(LC).map(([k,f])=>[k,kin([k]),fl(f)]).concat([['other',E,fl('#cdebb0')]]);
+  else if(id==='buildings')it=[['building',E,fl('#d9d0c9','#b8a99b')]];
+  else if(id==='parks')it=[['park',E,fl('#c8facc','#aae0ae')]];
+ }
+ const L=LB[id],EXPR='coalesce(nullif("name_ml",\'\'),"name")';
+ const lab=L&&nat?'<labeling type="simple"><settings calloutType="simple"><text-style fieldName="'+X(EXPR)+'" isExpression="1" fontSize="'+L[1]+'" fontSizeUnit="Point" textColor="'+rgb(L[0])+'" textOpacity="1"><text-buffer bufferDraw="1" bufferSize="0.8" bufferSizeUnits="MM" bufferColor="255,255,255,255" bufferOpacity="1"/></text-style><placement placement="'+(t==='line'?2:0)+'"/></settings></labeling>':'';
+ return"<!DOCTYPE qgis PUBLIC 'http://mrcc.com/qgis.dtd' 'SYSTEM'><qgis version=\"3.28.0\" styleCategories=\"Symbology|Labeling\">"+rend(it,t)+lab+"</qgis>";
+}
+const slim=p=>({layer_name:p.layer_name,name:p.name||'',name_ml:p['name:ml']||'',kind:p.class||'',sub:p.subclass||''});
+async function shpPack(items){
+ const out=new JSZip();
+ for(const{l,feats}of items){
+  const fc={type:'FeatureCollection',features:feats.map(f=>({type:'Feature',geometry:f.geometry,properties:slim(f.properties)}))};
+  const r=await shpwrite.zip(fc,{folder:l.id,outputType:'blob',types:{point:l.id+'_pt',polygon:l.id+'_poly',line:l.id+'_line'}});
+  const inner=typeof r==='string'?await JSZip.loadAsync(r,{base64:true}):await JSZip.loadAsync(r);
+  for(const[name,en]of Object.entries(inner.files)){
+   if(en.dir)continue;out.file(name,await en.async('uint8array'));
+   if($('qml').checked&&/\.shp$/.test(name)){const b=name.replace(/\.shp$/,'');out.file(b+'.qml',qml(l.id,/_pt$/.test(b)?'pt':/_poly$/.test(b)?'poly':'line'))}
+  }
+ }
+ return out.generateAsync({type:'blob'});
+}
+const EXT={geojson:'json',kml:'kml',kmz:'kmz'};
+async function pack(fmt,items,nm){
+ if(fmt==='geojson')return new Blob([JSON.stringify({type:'FeatureCollection',features:items.flatMap(i=>i.feats)})],{type:'application/json'});
+ if(fmt==='kml')return new Blob([kml(items,nm)],{type:'application/vnd.google-earth.kml+xml'});
+ if(fmt==='kmz'){const z=new JSZip();z.file('doc.kml',kml(items,nm));return z.generateAsync({type:'blob',compression:'DEFLATE'})}
+ return shpPack(items);
+}
+function save(blob,name){
+ const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;document.body.appendChild(a);a.click();a.remove();
+ setTimeout(()=>URL.revokeObjectURL(a.href),5000);
+}
+$('dl').onclick=async()=>{
+ if(busy)return;
+ const sel=picked();if(!sel.length){log('Tick at least one layer first.');return}
+ busy=true;$('dl').disabled=true;
+ try{
+  const items=sel.map(l=>({l,feats:[...S[l.id].values()]})),fmt=$('fmt').value,sep=$('sep').checked&&fmt!=='shp';
+  log('Building '+fmt.toUpperCase()+' file...');await sleep(30);
+  const base='osm_'+AREANAME.replace(/\W+/g,'_');
+  if(fmt==='shp')save(await pack('shp',items,base),base+'_shp.zip');
+  else if(sep){const z=new JSZip();for(const it of items){
+   z.file(it.l.id+'.'+EXT[fmt],await pack(fmt,[it],it.l.n));
+   if(fmt==='geojson'&&$('qml').checked){const t=it.feats[0].geometry.type;z.file(it.l.id+'.qml',qml(it.l.id,/Point/.test(t)?'pt':/Polygon/.test(t)?'poly':'line'))}
+  }save(await z.generateAsync({type:'blob'}),base+'_layers.zip')}
+  else save(await pack(fmt,items,base),base+'.'+EXT[fmt]);
+  log('Downloaded '+items.reduce((s,i)=>s+i.feats.length,0).toLocaleString()+' features from '+items.length+' layers.');
+ }catch(e){log('Download failed: '+e.message)}
+ busy=false;$('dl').disabled=false;
+};
+</script></body></html>
